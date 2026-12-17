@@ -211,7 +211,7 @@ try {
     stripes.map((node) => `${node.props.style?.left}/${node.props.style?.width}`).join(','));
   check('灰段从触发线开始', dead.length === 1 && dead[0].props.style?.left === '45%',
     dead.map((node) => node.props.style?.left).join(','));
-  check('图例给出触发线数字', texts(loaded).some((text) => text === '触发线 450.0K（内容）'), JSON.stringify(texts(loaded)));
+  check('图例给出触发线数字与其可用预算分母', texts(loaded).some((text) => text === '触发线 450.0K（可用预算 1.0M）'), JSON.stringify(texts(loaded)));
   check('当前组装按层计数 + 原文条数',
     texts(loaded).some((text) => text === '当前组装')
       && texts(loaded).some((text) => text === 'T2 ×1')
@@ -223,6 +223,38 @@ try {
   check('正在总结的块显示为虚行', texts(loaded).some((text) => text === '总结中'), JSON.stringify(texts(loaded).filter((text) => text.includes('总结'))));
   check('显示上次判定（为什么没压）', texts(loaded).some((text) => text.includes('没有可提交的块')),
     JSON.stringify(texts(loaded).filter((text) => text.includes('上次判定'))));
+
+  // 新诊断面板：默认总览同时给出账本与塔结构；展开/选取都走原生可键盘控件。
+  check('默认总览同时显示块账本与塔结构',
+    hosts(loaded).some((node) => typeof node.props.className === 'string' && node.props.className.includes('tw-table-wrap'))
+      && hosts(loaded).some((node) => typeof node.props.className === 'string' && node.props.className.includes('tw-tree')));
+  const expandButton = hosts(loaded).find((node) => node.tag === 'button'
+    && typeof node.props.className === 'string' && node.props.className.includes('tw-expand'));
+  const firstCheckbox = hosts(loaded).find((node) => node.tag === 'input' && node.props.type === 'checkbox');
+  check('摘要展开是原生按钮且带 aria-expanded / aria-controls',
+    expandButton !== undefined && expandButton.props['aria-expanded'] === false
+      && typeof expandButton.props['aria-controls'] === 'string' && typeof expandButton.props.onClick === 'function');
+  check('块选取是原生 checkbox 且 onChange 可用',
+    firstCheckbox !== undefined && typeof firstCheckbox.props.onChange === 'function'
+      && typeof firstCheckbox.props['aria-label'] === 'string');
+  const englishish = render(createElement(api.TowerView, {
+    sessionId: 'session-test',
+    t: (key) => `⟪${key}⟫`,
+  }));
+  check('props.t 提供的宿主翻译被用于面板标题与操作',
+    texts(englishish).some((text) => text === '⟪title.record⟫')
+      && texts(englishish).some((text) => text === '⟪actions.distill⟫'),
+    JSON.stringify(texts(englishish).slice(0, 16)));
+  if (expandButton !== undefined && typeof expandButton.props.onClick === 'function') {
+    expandButton.props.onClick();
+    const opened = render(createElement(api.TowerView, { sessionId: 'session-test' }));
+    check('点击摘要按钮展开摘要',
+      texts(opened).includes('摘要正文') && hosts(opened).some((node) => node.tag === 'div'
+        && typeof node.props.className === 'string' && node.props.className.includes('tw-summary')));
+    const openedButton = hosts(opened).find((node) => node.tag === 'button'
+      && typeof node.props.className === 'string' && node.props.className.includes('tw-expand'));
+    openedButton?.props.onClick?.();
+  }
 
   // 越过触发线：斜纹消失是正常的（没有剩余空间），但要换成「更深的一截」而不是凭空少一段。
   slotsOf(api.TowerView)[0].setter({ ...fakeState, budget: { ...fakeState.budget, total: 500000 } });
@@ -265,7 +297,10 @@ try {
     `${fixedNodes('tw-bar-real')[0]?.props.style?.left}/${fixedNodes('tw-bar-real')[0]?.props.style?.width}`);
   check('斜纹从当前画到触发线（含固定开销偏移）', fixedNodes('tw-bar-stripes')[0]?.props.style?.left === '23%',
     fixedNodes('tw-bar-stripes')[0]?.props.style?.left);
-  check('图例分开报内容、可用与固定', texts(fixedTree).some((text) => text === '内容 200.0K / 可用 970.0K · 固定 30.0K'),
+  check('图例分开报内容、固定与可用预算',
+    texts(fixedTree).some((text) => text === '内容 200.0K')
+      && texts(fixedTree).some((text) => text === '固定 30.0K')
+      && texts(fixedTree).some((text) => text.includes('可用预算 = 总窗口 − 固定 = 970.0K（970,000）')),
     JSON.stringify(texts(fixedTree)));
 
   // 判定行：第几次判定要真的填上数字（以前是硬编码的空字符串）。
@@ -425,6 +460,38 @@ try {
   check('档位不在目录时兜底可见', texts(staleTree).some((text) => text === '默认（Default）'));
 } catch (error) {
   check('思考等级渲染不抛错', false, error.message);
+}
+
+// ── 客户端 apply：双语字典与槽的 locale 命名空间 ─────────────────────────
+try {
+  const dictionaries = [];
+  const slotRegistrations = [];
+  const fakeCtx = {
+    effect(fn) { return fn(); },
+    locale: {
+      bind: () => (key) => key,
+      register(ns, dicts) { dictionaries.push({ ns, dicts }); return () => {}; },
+    },
+    slots: {
+      inject(_name, callback) { return callback(); },
+      register(options, component) { slotRegistrations.push({ options, component }); return () => {}; },
+    },
+  };
+  api.apply(fakeCtx);
+  const entry = dictionaries[0];
+  check('apply 用本包命名空间注册中英双语字典',
+    entry !== undefined && entry.ns === 'compaction-tower'
+      && entry.dicts.zh !== undefined && entry.dicts.en !== undefined
+      && Object.keys(entry.dicts.zh).length > 0);
+  check('中英字典键完全一致',
+    entry !== undefined && JSON.stringify(Object.keys(entry.dicts.zh).sort()) === JSON.stringify(Object.keys(entry.dicts.en).sort()));
+  check('两个槽都声明 locale 命名空间，状态/配置入口仍注册',
+    slotRegistrations.length === 2
+      && slotRegistrations.every((item) => item.options.locale === 'compaction-tower' && typeof item.component === 'function')
+      && slotRegistrations.some((item) => item.options.name === 'conversation.view')
+      && slotRegistrations.some((item) => item.options.name === 'plugins.bundle.config'));
+} catch (error) {
+  check('apply 注册检查不抛错', false, error.message);
 }
 
 if (failures.length === 0) {
